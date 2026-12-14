@@ -16,278 +16,286 @@ import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import cl.duoc.ejemplo.ms.administracion.archivos.dto.TicketMessage;
+import cl.duoc.ejemplo.ms.administracion.archivos.messaging.TicketProducer;
+
 @Service
 public class TicketService {
 
-    private final EfsService efsService;
-    private final AwsS3Service awsS3Service;
+        private final EfsService efsService;
+        private final AwsS3Service awsS3Service;
+        private final TicketProducer ticketProducer;
 
-    @Value("${tickets.s3.bucket}")
-    private String bucketTickets;
+        @Value("${tickets.s3.bucket}")
+        private String bucketTickets;
 
-    @Value("${tickets.s3.enabled:false}")
-    private boolean subirAS3;
+        @Value("${tickets.s3.enabled:false}")
+        private boolean subirAS3;
 
-    public TicketService(EfsService efsService,
-                         AwsS3Service awsS3Service) {
-        this.efsService = efsService;
-        this.awsS3Service = awsS3Service;
-    }
+        public TicketService(EfsService efsService,
+                        AwsS3Service awsS3Service,
+                        TicketProducer ticketProducer) {
 
-    public File generarTicket(String evento, String usuario, int cantidad)
-            throws IOException {
-
-        validarDatos(evento, usuario, cantidad);
-
-        String id = UUID.randomUUID().toString();
-        String nombreArchivo = "ticket-" + id + ".txt";
-
-        String contenido = """
-                ===== TICKET DE RESERVA =====
-                ID: %s
-                Evento: %s
-                Usuario: %s
-                Cantidad: %d
-                Fecha: %s
-                Estado: CONFIRMADO
-                =============================
-                """.formatted(id, evento, usuario, cantidad,
-                             LocalDateTime.now());
-
-        File archivo = efsService.guardarTicket(
-                nombreArchivo,
-                contenido.getBytes(StandardCharsets.UTF_8)
-        );
-
-        if (subirAS3) {
-            awsS3Service.subirTicket(
-                    bucketTickets,
-                    construirRutaS3(evento, usuario, nombreArchivo),
-                    archivo
-            );
+                this.efsService = efsService;
+                this.awsS3Service = awsS3Service;
+                this.ticketProducer = ticketProducer;
         }
 
-        return archivo;
-    }
+        public File generarTicket(String evento, String usuario, int cantidad)
+                        throws IOException {
 
-    public File obtenerTicket(String nombreArchivo)
-            throws IOException {
+                validarDatos(evento, usuario, cantidad);
 
-        validarNombreArchivo(nombreArchivo);
+                String id = UUID.randomUUID().toString();
+                String nombreArchivo = "ticket-" + id + ".txt";
 
-        File archivo = efsService.obtenerTicket(nombreArchivo);
+                String contenido = """
+                                ===== TICKET DE RESERVA =====
+                                ID: %s
+                                Evento: %s
+                                Usuario: %s
+                                Cantidad: %d
+                                Fecha: %s
+                                Estado: CONFIRMADO
+                                =============================
+                                """.formatted(id, evento, usuario, cantidad,
+                                LocalDateTime.now());
 
-        if (!archivo.exists() || !archivo.isFile()) {
-            throw new FileNotFoundException(
-                    "El ticket solicitado no existe");
+                File archivo = efsService.guardarTicket(
+                                nombreArchivo,
+                                contenido.getBytes(StandardCharsets.UTF_8));
+
+                if (subirAS3) {
+                        awsS3Service.subirTicket(
+                                        bucketTickets,
+                                        construirRutaS3(evento, usuario, nombreArchivo),
+                                        archivo);
+                }
+
+                TicketMessage mensaje = new TicketMessage(
+                                nombreArchivo,
+                                evento,
+                                usuario,
+                                cantidad,
+                                LocalDateTime.now().toString(),
+                                "CONFIRMADO");
+
+                ticketProducer.enviar(mensaje);
+                return archivo;
         }
 
-        return archivo;
-    }
+        public File obtenerTicket(String nombreArchivo)
+                        throws IOException {
 
-    public File modificarTicket(String nombreArchivo,
-                                String evento,
-                                String usuario,
-                                int cantidad) throws IOException {
+                validarNombreArchivo(nombreArchivo);
 
-        validarDatos(evento, usuario, cantidad);
+                File archivo = efsService.obtenerTicket(nombreArchivo);
 
-        File archivoAnterior = obtenerTicket(nombreArchivo);
+                if (!archivo.exists() || !archivo.isFile()) {
+                        throw new FileNotFoundException(
+                                        "El ticket solicitado no existe");
+                }
 
-        String rutaAnterior = obtenerRutaS3DesdeArchivo(
-                archivoAnterior, nombreArchivo);
-
-        String rutaNueva = construirRutaS3(
-                evento, usuario, nombreArchivo);
-
-        String id = nombreArchivo
-                .replace("ticket-", "")
-                .replace(".txt", "");
-
-        String contenido = """
-                ===== TICKET DE RESERVA =====
-                ID: %s
-                Evento: %s
-                Usuario: %s
-                Cantidad: %d
-                Fecha de modificacion: %s
-                Estado: CONFIRMADO
-                =============================
-                """.formatted(id, evento, usuario, cantidad,
-                             LocalDateTime.now());
-
-        File archivoModificado = efsService.modificarTicket(
-                nombreArchivo,
-                contenido.getBytes(StandardCharsets.UTF_8)
-        );
-
-        if (subirAS3) {
-            awsS3Service.subirTicket(
-                    bucketTickets,
-                    rutaNueva,
-                    archivoModificado
-            );
-
-            if (!rutaAnterior.equals(rutaNueva)) {
-                awsS3Service.deleteObject(
-                        bucketTickets,
-                        rutaAnterior
-                );
-            }
+                return archivo;
         }
 
-        return archivoModificado;
-    }
+        public File modificarTicket(String nombreArchivo,
+                        String evento,
+                        String usuario,
+                        int cantidad) throws IOException {
 
-    public boolean eliminarTicket(String nombreArchivo)
-            throws IOException {
+                validarDatos(evento, usuario, cantidad);
 
-        File archivo = obtenerTicket(nombreArchivo);
+                File archivoAnterior = obtenerTicket(nombreArchivo);
 
-        if (subirAS3) {
-            String rutaS3 = obtenerRutaS3DesdeArchivo(
-                    archivo, nombreArchivo);
+                String rutaAnterior = obtenerRutaS3DesdeArchivo(
+                                archivoAnterior, nombreArchivo);
 
-            awsS3Service.deleteObject(
-                    bucketTickets,
-                    rutaS3
-            );
+                String rutaNueva = construirRutaS3(
+                                evento, usuario, nombreArchivo);
+
+                String id = nombreArchivo
+                                .replace("ticket-", "")
+                                .replace(".txt", "");
+
+                String contenido = """
+                                ===== TICKET DE RESERVA =====
+                                ID: %s
+                                Evento: %s
+                                Usuario: %s
+                                Cantidad: %d
+                                Fecha de modificacion: %s
+                                Estado: CONFIRMADO
+                                =============================
+                                """.formatted(id, evento, usuario, cantidad,
+                                LocalDateTime.now());
+
+                File archivoModificado = efsService.modificarTicket(
+                                nombreArchivo,
+                                contenido.getBytes(StandardCharsets.UTF_8));
+
+                if (subirAS3) {
+                        awsS3Service.subirTicket(
+                                        bucketTickets,
+                                        rutaNueva,
+                                        archivoModificado);
+
+                        if (!rutaAnterior.equals(rutaNueva)) {
+                                awsS3Service.deleteObject(
+                                                bucketTickets,
+                                                rutaAnterior);
+                        }
+                }
+
+                return archivoModificado;
         }
 
-        return efsService.eliminarTicket(nombreArchivo);
-    }
+        public boolean eliminarTicket(String nombreArchivo)
+                        throws IOException {
 
-    public List<Map<String, Object>> obtenerEstadisticas()
-            throws IOException {
+                File archivo = obtenerTicket(nombreArchivo);
 
-        File directorio = efsService.obtenerDirectorio();
+                if (subirAS3) {
+                        String rutaS3 = obtenerRutaS3DesdeArchivo(
+                                        archivo, nombreArchivo);
 
-        if (!directorio.exists()) {
-            return List.of();
+                        awsS3Service.deleteObject(
+                                        bucketTickets,
+                                        rutaS3);
+                }
+
+                return efsService.eliminarTicket(nombreArchivo);
         }
 
-        Map<String, int[]> estadisticas = new HashMap<>();
+        public List<Map<String, Object>> obtenerEstadisticas()
+                        throws IOException {
 
-        try (Stream<java.nio.file.Path> archivos =
-                     Files.list(directorio.toPath())) {
+                File directorio = efsService.obtenerDirectorio();
 
-            for (java.nio.file.Path ruta :
-                    archivos.filter(Files::isRegularFile)
-                            .filter(p -> p.getFileName()
-                                    .toString()
-                                    .matches("ticket-[0-9a-fA-F-]{36}\\.txt"))
-                            .toList()) {
+                if (!directorio.exists()) {
+                        return List.of();
+                }
+
+                Map<String, int[]> estadisticas = new HashMap<>();
+
+                try (Stream<java.nio.file.Path> archivos = Files.list(directorio.toPath())) {
+
+                        for (java.nio.file.Path ruta : archivos.filter(Files::isRegularFile)
+                                        .filter(p -> p.getFileName()
+                                                        .toString()
+                                                        .matches("ticket-[0-9a-fA-F-]{36}\\.txt"))
+                                        .toList()) {
+
+                                List<String> lineas = Files.readAllLines(
+                                                ruta, StandardCharsets.UTF_8);
+
+                                String evento = null;
+                                int cantidad = 0;
+
+                                for (String linea : lineas) {
+                                        if (linea.startsWith("Evento: ")) {
+                                                evento = linea.substring(8).trim();
+                                        }
+
+                                        if (linea.startsWith("Cantidad: ")) {
+                                                cantidad = Integer.parseInt(
+                                                                linea.substring(10).trim());
+                                        }
+                                }
+
+                                if (evento != null) {
+                                        int[] datos = estadisticas.computeIfAbsent(
+                                                        evento, k -> new int[2]);
+
+                                        datos[0]++;
+                                        datos[1] += cantidad;
+                                }
+                        }
+                }
+
+                return estadisticas.entrySet().stream()
+                                .map(entry -> {
+                                        Map<String, Object> resultado = new HashMap<>();
+                                        resultado.put("evento", entry.getKey());
+                                        resultado.put("reservas", entry.getValue()[0]);
+                                        resultado.put("ticketsVendidos", entry.getValue()[1]);
+                                        return resultado;
+                                })
+                                .toList();
+        }
+
+        private String construirRutaS3(String evento,
+                        String usuario,
+                        String nombreArchivo) {
+
+                return "tickets/"
+                                + normalizarSegmento(evento) + "/"
+                                + normalizarSegmento(usuario) + "/"
+                                + nombreArchivo;
+        }
+
+        private String normalizarSegmento(String valor) {
+
+                String resultado = valor.trim()
+                                .replaceAll("[^a-zA-Z0-9_-]", "_");
+
+                if (resultado.isBlank()) {
+                        throw new IllegalArgumentException(
+                                        "Evento o usuario no valido para S3");
+                }
+
+                return resultado;
+        }
+
+        private String obtenerRutaS3DesdeArchivo(
+                        File archivo, String nombreArchivo) throws IOException {
 
                 List<String> lineas = Files.readAllLines(
-                        ruta, StandardCharsets.UTF_8);
+                                archivo.toPath(), StandardCharsets.UTF_8);
 
                 String evento = null;
-                int cantidad = 0;
+                String usuario = null;
 
                 for (String linea : lineas) {
-                    if (linea.startsWith("Evento: ")) {
-                        evento = linea.substring(8).trim();
-                    }
+                        if (linea.startsWith("Evento: ")) {
+                                evento = linea.substring(8).trim();
+                        }
 
-                    if (linea.startsWith("Cantidad: ")) {
-                        cantidad = Integer.parseInt(
-                                linea.substring(10).trim());
-                    }
+                        if (linea.startsWith("Usuario: ")) {
+                                usuario = linea.substring(9).trim();
+                        }
                 }
 
-                if (evento != null) {
-                    int[] datos = estadisticas.computeIfAbsent(
-                            evento, k -> new int[2]);
-
-                    datos[0]++;
-                    datos[1] += cantidad;
+                if (evento == null || usuario == null) {
+                        throw new IOException(
+                                        "No se pudo identificar el evento o usuario");
                 }
-            }
+
+                return construirRutaS3(evento, usuario, nombreArchivo);
         }
 
-        return estadisticas.entrySet().stream()
-                .map(entry -> {
-                    Map<String, Object> resultado = new HashMap<>();
-                    resultado.put("evento", entry.getKey());
-                    resultado.put("reservas", entry.getValue()[0]);
-                    resultado.put("ticketsVendidos", entry.getValue()[1]);
-                    return resultado;
-                })
-                .toList();
-    }
+        private void validarNombreArchivo(String nombreArchivo) {
 
-    private String construirRutaS3(String evento,
-                                   String usuario,
-                                   String nombreArchivo) {
-
-        return "tickets/"
-                + normalizarSegmento(evento) + "/"
-                + normalizarSegmento(usuario) + "/"
-                + nombreArchivo;
-    }
-
-    private String normalizarSegmento(String valor) {
-
-        String resultado = valor.trim()
-                .replaceAll("[^a-zA-Z0-9_-]", "_");
-
-        if (resultado.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Evento o usuario no valido para S3");
+                if (nombreArchivo == null ||
+                                !nombreArchivo.matches(
+                                                "ticket-[0-9a-fA-F-]{36}\\.txt")) {
+                        throw new IllegalArgumentException(
+                                        "Nombre de ticket no valido");
+                }
         }
 
-        return resultado;
-    }
+        private void validarDatos(String evento,
+                        String usuario,
+                        int cantidad) {
 
-    private String obtenerRutaS3DesdeArchivo(
-            File archivo, String nombreArchivo) throws IOException {
+                if (evento == null || evento.isBlank()
+                                || usuario == null || usuario.isBlank()
+                                || cantidad <= 0) {
+                        throw new IllegalArgumentException(
+                                        "Los datos del ticket no son validos");
+                }
 
-        List<String> lineas = Files.readAllLines(
-                archivo.toPath(), StandardCharsets.UTF_8);
-
-        String evento = null;
-        String usuario = null;
-
-        for (String linea : lineas) {
-            if (linea.startsWith("Evento: ")) {
-                evento = linea.substring(8).trim();
-            }
-
-            if (linea.startsWith("Usuario: ")) {
-                usuario = linea.substring(9).trim();
-            }
+                normalizarSegmento(evento);
+                normalizarSegmento(usuario);
         }
-
-        if (evento == null || usuario == null) {
-            throw new IOException(
-                    "No se pudo identificar el evento o usuario");
-        }
-
-        return construirRutaS3(evento, usuario, nombreArchivo);
-    }
-
-    private void validarNombreArchivo(String nombreArchivo) {
-
-        if (nombreArchivo == null ||
-                !nombreArchivo.matches(
-                        "ticket-[0-9a-fA-F-]{36}\\.txt")) {
-            throw new IllegalArgumentException(
-                    "Nombre de ticket no valido");
-        }
-    }
-
-    private void validarDatos(String evento,
-                              String usuario,
-                              int cantidad) {
-
-        if (evento == null || evento.isBlank()
-                || usuario == null || usuario.isBlank()
-                || cantidad <= 0) {
-            throw new IllegalArgumentException(
-                    "Los datos del ticket no son validos");
-        }
-
-        normalizarSegmento(evento);
-        normalizarSegmento(usuario);
-    }
 }
