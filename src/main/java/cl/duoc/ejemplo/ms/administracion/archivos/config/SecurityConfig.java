@@ -29,7 +29,7 @@ public class SecurityConfig {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, "/", "/index.html")
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/msal-browser.min.js")
                         .permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/eventos")
                         .hasAnyRole("CLIENTE", "ADMIN")
