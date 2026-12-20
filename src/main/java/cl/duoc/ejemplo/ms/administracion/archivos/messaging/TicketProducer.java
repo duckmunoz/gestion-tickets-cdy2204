@@ -1,4 +1,3 @@
-
 package cl.duoc.ejemplo.ms.administracion.archivos.messaging;
 
 import com.fasterxml.jackson.databind.ObjectMapper;

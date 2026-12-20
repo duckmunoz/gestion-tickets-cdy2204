@@ -1,0 +1,213 @@
+﻿<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gestion Tickets EFT</title>
+<script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f9;color:#1e293b;font-family:Arial,sans-serif}
+header{background:#0f172a;color:white;padding:25px}
+header h1{margin:0 0 8px}
+main{max-width:950px;margin:30px auto;padding:15px}
+section{background:white;padding:25px;border-radius:12px;margin-bottom:20px;box-shadow:0 3px 12px #0001}
+button{background:#2563eb;color:white;border:0;padding:12px 18px;border-radius:7px;cursor:pointer;margin:5px}
+button:hover{background:#1d4ed8}
+input,select{width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:6px;margin:8px 0 16px}
+label{font-weight:bold}
+.total{font-size:28px;color:#2563eb;font-weight:bold}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f5f9;padding:15px}
+.badge{color:#86efac}
+</style>
+</head>
+<body>
+<header>
+<h1>Gestion Tickets</h1>
+<span>Plataforma de reservas de eventos | Cloud Native EFT</span>
+<p class="badge">Azure B2C - AWS - RabbitMQ - Oracle Cloud</p>
+</header>
+<main>
+<section>
+<h2>Autenticacion</h2>
+<p id="sesion">Sesion no iniciada</p>
+<button onclick="login()">Iniciar sesion con Azure</button>
+<button onclick="logout()">Cerrar sesion</button>
+</section>
+
+<section>
+<h2>Comprar entradas</h2>
+<button onclick="cargarEventos()">Actualizar eventos</button>
+<label>Seleccionar evento</label>
+<select id="eventos" onchange="calcular()"></select>
+<p id="detalle"></p>
+<label>Cantidad de entradas</label>
+<input id="cantidad" type="number" min="1" max="100" value="1" oninput="calcular()">
+<p>Precio total</p>
+<p class="total" id="total">$0</p>
+<button onclick="comprar()">Confirmar compra</button>
+<button onclick="descargar()">Descargar ticket</button>
+</section>
+
+<section>
+<h2>Administracion de eventos</h2>
+<p>Requiere permisos de administrador.</p>
+<label>Nombre del evento</label>
+<input id="nombre">
+<label>Fecha</label>
+<input id="fecha" type="date">
+<label>Precio unitario</label>
+<input id="precio" type="number" min="1">
+<button onclick="crearEvento()">Crear evento</button>
+</section>
+
+<section>
+<h2>Resultado de operaciones</h2>
+<pre id="resultado">Esperando una operacion...</pre>
+</section>
+</main>
+
+<script>
+const scope = "https://gestionticketspm2026.onmicrosoft.com/63422790-57c0-4fb9-8523-97b6c51c3e62/access_as_user";
+
+const auth = new msal.PublicClientApplication({
+    auth: {
+        clientId: "6474c085-4555-44ca-b558-634cf7025c9b",
+        authority: "https://gestionticketspm2026.b2clogin.com/gestionticketspm2026.onmicrosoft.com/B2C_1_signin_signup",
+        knownAuthorities: ["gestionticketspm2026.b2clogin.com"],
+        redirectUri: "https://qvc6t5ptji.execute-api.us-east-1.amazonaws.com/"
+    },
+    cache: {cacheLocation: "sessionStorage"}
+});
+
+let cuenta = null;
+let catalogo = [];
+let ultimoTicket = null;
+
+const el = id => document.getElementById(id);
+const dinero = valor => Number(valor).toLocaleString("es-CL", {
+    style: "currency", currency: "CLP"
+});
+
+function mostrar(valor) {
+    el("resultado").textContent =
+        typeof valor === "string" ? valor : JSON.stringify(valor,null,2);
+}
+
+async function iniciar() {
+    try {
+        const respuesta = await auth.handleRedirectPromise();
+        cuenta = respuesta?.account || auth.getAllAccounts()[0] || null;
+        if(cuenta) {
+            el("sesion").textContent = "Sesion activa: " + cuenta.username;
+            await cargarEventos();
+        }
+    } catch(e) {mostrar(e.message);}
+}
+
+function login() {
+    auth.loginRedirect({scopes:[scope]});
+}
+
+function logout() {
+    auth.logoutRedirect({account:cuenta});
+}
+
+async function token() {
+    if(!cuenta) throw new Error("Primero inicia sesion con Azure.");
+    try {
+        const r = await auth.acquireTokenSilent({
+            scopes:[scope], account:cuenta
+        });
+        return r.accessToken;
+    } catch(e) {
+        if(e instanceof msal.InteractionRequiredAuthError) {
+            await auth.acquireTokenRedirect({scopes:[scope],account:cuenta});
+        }
+        throw e;
+    }
+}
+
+async function api(ruta, metodo="GET", datos=null) {
+    const headers = {
+        Authorization:"Bearer " + await token()
+    };
+    if(datos) headers["Content-Type"]="application/json";
+
+    const r = await fetch(ruta,{
+        method:metodo,
+        headers,
+        body:datos ? JSON.stringify(datos) : undefined
+    });
+
+    const texto = await r.text();
+    if(!r.ok) throw new Error("HTTP " + r.status + ": " + texto);
+    return JSON.parse(texto);
+}
+
+async function cargarEventos() {
+    try {
+        catalogo = await api("/api/eventos");
+        el("eventos").replaceChildren();
+        catalogo.forEach(e => {
+            el("eventos").add(new Option(e.nombre,e.id));
+        });
+        calcular();
+        mostrar("Eventos cargados correctamente.");
+    } catch(e) {mostrar(e.message);}
+}
+
+function calcular() {
+    const evento = catalogo.find(e => e.id === el("eventos").value);
+    if(!evento) return;
+    el("detalle").textContent =
+        "Fecha: " + evento.fecha +
+        " | Precio unitario: " + dinero(evento.precio);
+    el("total").textContent =
+        dinero(evento.precio * Number(el("cantidad").value));
+}
+
+async function comprar() {
+    try {
+        const r = await api("/api/eventos/comprar","POST",{
+            eventoId:el("eventos").value,
+            cantidad:Number(el("cantidad").value)
+        });
+        ultimoTicket = r.archivo;
+        mostrar(r);
+    } catch(e) {mostrar(e.message);}
+}
+
+async function crearEvento() {
+    try {
+        const r = await api("/api/eventos","POST",{
+            nombre:el("nombre").value,
+            fecha:el("fecha").value,
+            precio:Number(el("precio").value)
+        });
+        await cargarEventos();
+        mostrar(r);
+    } catch(e) {mostrar(e.message);}
+}
+
+async function descargar() {
+    try {
+        if(!ultimoTicket) throw new Error("Primero realiza una compra.");
+        const r = await fetch("/api/tickets/descargar/" +
+            encodeURIComponent(ultimoTicket),{
+            headers:{Authorization:"Bearer " + await token()}
+        });
+        if(!r.ok) throw new Error("HTTP " + r.status);
+        const url = URL.createObjectURL(await r.blob());
+        const a = document.createElement("a");
+        a.href=url;
+        a.download=ultimoTicket;
+        a.click();
+        setTimeout(()=>URL.revokeObjectURL(url),1000);
+    } catch(e) {mostrar(e.message);}
+}
+
+iniciar();
+</script>
+</body>
+</html>

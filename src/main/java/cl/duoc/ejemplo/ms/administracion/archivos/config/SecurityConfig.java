@@ -29,6 +29,12 @@ public class SecurityConfig {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html")
+                        .permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/eventos")
+                        .hasAnyRole("CLIENTE", "ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/eventos/comprar")
+                        .hasAnyRole("CLIENTE", "ADMIN")
                         .requestMatchers(HttpMethod.GET,
                                 "/api/tickets/descargar/**",
                                 "/api/tickets/buscar")

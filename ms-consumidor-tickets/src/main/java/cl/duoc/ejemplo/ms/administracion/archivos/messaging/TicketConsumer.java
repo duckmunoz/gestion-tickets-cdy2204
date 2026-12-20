@@ -8,6 +8,8 @@ import cl.duoc.ejemplo.ms.administracion.archivos.entity.TicketProcesado;
 import cl.duoc.ejemplo.ms.administracion.archivos.repository.TicketProcesadoRepository;
 
 import org.springframework.stereotype.Service;
+import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 
 @Service
 public class TicketConsumer {
@@ -21,6 +23,17 @@ public class TicketConsumer {
 
         this.objectMapper = objectMapper;
         this.repository = repository;
+    }
+
+        @RabbitListener(queues = "${tickets.rabbitmq.queue}")
+    public void recibirMensaje(String mensaje) {
+        try {
+            procesar(mensaje);
+            System.out.println("Ticket procesado correctamente en Oracle");
+        } catch (Exception e) {
+            throw new AmqpRejectAndDontRequeueException(
+                "Mensaje rechazado y enviado a DLQ", e);
+        }
     }
 
     public void procesar(String mensaje) throws Exception {

@@ -1,4 +1,3 @@
-
 package cl.duoc.ejemplo.ms.administracion.archivos.dto;
 
 public record TicketMessage(

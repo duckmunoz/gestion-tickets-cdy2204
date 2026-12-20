@@ -1,11 +1,11 @@
 
-name: CI/CD Gestion de Tickets Semana 8
+name: CI/CD Gestion de Tickets EFT
 
 on:
   push:
-    branches: [main]
+    branches: [main, eft-semana9]
   pull_request:
-    branches: [main]
+    branches: [main, eft-semana9]
   workflow_dispatch:
 
 permissions:
@@ -56,7 +56,7 @@ jobs:
           context: .
           push: true
           tags: |
-            duckmoonoz/ms-administracion-archivos:semana8
+            duckmoonoz/ms-administracion-archivos:eft
             duckmoonoz/ms-administracion-archivos:${{ github.sha }}
 
       - name: Publicar consumidor
@@ -66,5 +66,22 @@ jobs:
           context: ./ms-consumidor-tickets
           push: true
           tags: |
-            duckmoonoz/ms-consumidor-tickets:semana8
+            duckmoonoz/ms-consumidor-tickets:eft
             duckmoonoz/ms-consumidor-tickets:${{ github.sha }}
+
+  deploy:
+    name: Despliegue automatico en AWS EC2
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Desplegar microservicios
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          command_timeout: 15m
+          script: |
+            bash ~/deploy-eft.sh ${{ github.sha }}
